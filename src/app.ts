@@ -50,6 +50,8 @@ export type Env = {
    * 合规那两道 —— 第三方接口整片不通时的退路。默认开着。
    */
   AI_CACHE_VERIFY?: string;
+  /** 命中日志开关：设成 `off` 就不再往终端打 `[cache-hit]`（日志太吵时用）。 */
+  AI_CACHE_HIT_LOG?: string;
   /** Database file size in bytes; Workers have no filesystem, so this stays unset there. */
   readDatabaseBytes?: () => number | null;
 };

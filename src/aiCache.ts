@@ -487,6 +487,27 @@ const buildRoutes = (options: { admin: boolean }) => {
       return c.json({ ok: false, error: 'invalid_key' }, 400);
     }
     const result = await handleGet(c.env.FOLIA_SYNC_DB, kind, key);
+    /*
+     * 命中就往终端打一行。
+     *
+     * 「别人已经生成过、这次直接拿走」是缓存唯一有意义的时刻：哪首歌、哪个平台、
+     * 谁拉走的，全看这一行。默认开着，AI_CACHE_HIT_LOG=off 可以关掉（日志太吵时）。
+     * 多进程部署下每个 worker 各打各的，都落在同一个 stdout 上。
+     */
+    if (result.ok && result.hit && result.entry
+      && String(c.env.AI_CACHE_HIT_LOG ?? '').trim().toLowerCase() !== 'off') {
+      const entry = result.entry;
+      /* Cloudflare Tunnel 会把真实地址放在 cf-connecting-ip，直连时退到 X-Forwarded-For。 */
+      const ip = c.req.header('cf-connecting-ip')
+        || c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
+        || c.req.header('x-real-ip')
+        || '-';
+      const song = String(entry.songTitle || '').replace(/\s+/g, ' ').slice(0, 60) || '-';
+      console.log(
+        `[cache-hit] ${new Date().toISOString()} kind=${kind} key=${key} song="${song}"`
+        + ` platform=${entry.platform || '-'} bytes=${entry.payloadBytes} hits=${entry.hits} ip=${ip}`,
+      );
+    }
     return c.json(result);
   });
 
