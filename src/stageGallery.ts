@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Handler } from 'hono';
 import type { D1Database, Env } from './app.js';
 import { hydrateCacheRows } from './aiCache.js';
 import {
@@ -9,16 +9,17 @@ import {
   renderEntryTiles,
   renderMissingPage,
   renderSearchPage,
+  renderShowcasePage,
   summarizePayload,
   type GalleryEntry,
 } from './stageGalleryView.js';
 
 // src/stageGallery.ts
-// 云缓存对外那一面的路由：`/stage` 搜索、`/stage/entry/<md5>` 详情。
+// 云缓存包含访客检索页、缓存详情页和独立展示页。
 //
 // 解析与渲染都在 `stageGalleryView.ts`，这里只管查库与分发。
 //
-// 这两条**必须**挂在 app.ts 里那张 `app.route('/', api)` 兜底网**之前** ——
+// 访客路由**必须**挂在 app.ts 里那张 `app.route('/', api)` 兜底网**之前** ——
 // 那张网会给所有没被认领的路径套 Bearer 校验，访客手上没有 token，挂到后面
 // 就谁也进不来。
 
@@ -111,17 +112,26 @@ galleryPageRoutes.get('/', async (c) => {
   return c.html(renderSearchPage(query, entries));
 });
 
-galleryPageRoutes.get('/entry/:key', async (c) => {
+const entryPage = (
+  render: (entry: GalleryEntry) => string,
+  missing: (message: string) => string = renderMissingPage,
+): Handler<{ Bindings: Env }> => async (c) => {
   const key = String(c.req.param('key') || '').trim().toLowerCase();
   if (!KEY_PATTERN.test(key)) {
-    return c.html(renderMissingPage('这个地址不是一条缓存的键（应为 32 位 MD5）。'), 404);
+    return c.html(missing('这个地址不是一条缓存的键（应为 32 位 MD5）。'), 404);
   }
   const entry = await findEntry(c.env.FOLIA_SYNC_DB, key);
   if (!entry) {
-    return c.html(renderMissingPage('缓存里没有这一条，可能已经被清理了。'), 404);
+    return c.html(missing('缓存里没有这一条，可能已经被清理了。'), 404);
   }
-  return c.html(renderDetailPage(entry));
-});
+  return c.html(render(entry));
+};
+
+galleryPageRoutes.get('/entry/:key', entryPage(renderDetailPage));
+// Screenshot clients need an immediately complete document, even on a miss.
+galleryPageRoutes.get('/entry/:key/show', entryPage(renderShowcasePage, () =>
+  '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>未找到缓存</title><p>未找到缓存</p></html>'
+));
 
 export const galleryApiRoutes = new Hono<{ Bindings: Env }>();
 
