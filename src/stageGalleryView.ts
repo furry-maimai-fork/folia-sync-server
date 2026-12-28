@@ -12,6 +12,15 @@
 // 这一面只读。路由与查询在 `stageGallery.ts`，这里只管把一条缓存翻成人能看的样子，
 // 而且刻意不依赖 hono —— 单测要能直接引它。
 
+export { renderShowcasePage } from './galleryShowcase.js';
+
+import { galleryStyles } from './galleryStyles.js';
+import { galleryClient } from './galleryClient.js';
+import { icon, logo } from './galleryArt.js';
+import { scenery, miniature, stageInks, sceneryStyles } from './galleryScenery.js';
+import { stageType, typeStyles, typeClient } from './galleryKinetics.js';
+import { detailNotes, detailStyles, detailClient } from './galleryDetail.js';
+
 export const MAX_QUERY_CHARS = 64;
 export const DEFAULT_LIMIT = 24;
 const MAX_LIMIT = 60;
@@ -224,7 +233,7 @@ export const summarizePayload = (raw: string | null): StageSummary => {
   };
 };
 
-/* ---------------------------------------------------------------- 页面外壳 */
+/* 管理页保留原有布局，访客页面在文件下方单独渲染。 */
 
 const STYLES = `
   :root {
@@ -341,105 +350,11 @@ ${script ? `<script>${script}</script>` : ''}
 </body>
 </html>`;
 
-/* ------------------------------------------------------------------ 搜索页 */
-
 const renderModeBadge = (stage: StageSummary): string => (
   stage.modeName
     ? `<span class="badge">${escapeHtml(stage.modeName)}</span>`
     : '<span class="badge none">未定动画</span>'
 );
-
-const renderSwatches = (entry: GalleryEntry): string => {
-  const theme = entry.stage.light ?? entry.stage.dark;
-  if (!theme) return '';
-  const colors = [theme.backgroundColor, theme.primaryColor, theme.accentColor, theme.secondaryColor];
-  return `<div class="dots">${colors
-    .map((color) => `<i style="background:${color}"></i>`)
-    .join('')}</div>`;
-};
-
-export const renderEntryTiles = (entries: readonly GalleryEntry[]): string => {
-  if (entries.length === 0) {
-    return '<div class="empty">没有匹配的条目。缓存条目是按歌词正文存的，歌名只是顺手记的 —— 换一个更短的关键词试试。</div>';
-  }
-  return `<div class="grid">${entries.map((entry) => `
-    <a class="tile" href="/stage/entry/${escapeHtml(entry.key)}">
-      <div class="name">${escapeHtml(entry.songTitle || '(未记歌名)')}</div>
-      <div class="meta">${escapeHtml(entry.provider || '未知来源')}${entry.model ? ` · ${escapeHtml(entry.model)}` : ''}</div>
-      ${renderModeBadge(entry.stage)}
-      ${renderSwatches(entry)}
-      <div class="meta">命中 ${escapeHtml(entry.hits)} 次 · ${escapeHtml(entry.updatedAt.slice(0, 10) || '—')}</div>
-    </a>`).join('')}</div>`;
-};
-
-export const renderSearchPage = (query: string, entries: readonly GalleryEntry[]): string => page(
-  'AI 舞台缓存 · 检索',
-  `
-  <div class="head">
-    <h1>AI 舞台缓存</h1>
-    <div class="sub">
-      这里躺着别人已经生成好的那一份：某首歌配了什么颜色、歌词用哪种动画。<br>
-      按歌名搜，点进去看细节。只读，不需要登录。
-    </div>
-  </div>
-  <form class="card" id="search-form" method="get" action="/stage">
-    <div class="toolbar">
-      <div class="field">
-        <label for="q">歌曲名称</label>
-        <input type="text" id="q" name="q" value="${escapeHtml(query)}" placeholder="例如：晴天" autocomplete="off" autofocus>
-      </div>
-      <button class="primary" type="submit">搜索</button>
-    </div>
-  </form>
-  <div id="results">${renderEntryTiles(entries)}</div>
-  `,
-  /*
-   * 输入即搜。
-   *
-   * 结果片段由服务端渲染好后直接从接口取回：渲染逻辑只有一份，转义也只在服务端
-   * 做一遍 —— 页面上每一个字都来自任何人都能推的 payload，这份活不能分两处做。
-   *
-   * 这段是**模板字符串里的内容**，TS 不会转译它 —— 别在里面写类型注解。
-   */
-  `
-  (function () {
-    var input = document.getElementById('q');
-    var results = document.getElementById('results');
-    var form = document.getElementById('search-form');
-    if (!input || !results || !form) return;
-    var timer = null;
-    var last = null;
-    var token = 0;
-    function run() {
-      var q = input.value.trim();
-      if (q === last) return;
-      last = q;
-      var mine = ++token;
-      fetch('/api/stage-gallery/search?q=' + encodeURIComponent(q) + '&limit=${DEFAULT_LIMIT}')
-        .then(function (r) { return r.json(); })
-        .then(function (data) {
-          if (mine !== token || !data || !data.ok) return;
-          results.innerHTML = data.html || '';
-          try {
-            window.history.replaceState(null, '', q ? '/stage?q=' + encodeURIComponent(q) : '/stage');
-          } catch (e) {}
-        })
-        .catch(function () {});
-    }
-    input.addEventListener('input', function () {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(run, 250);
-    });
-    form.addEventListener('submit', function (event) {
-      event.preventDefault();
-      if (timer) clearTimeout(timer);
-      run();
-    });
-  })();
-  `,
-);
-
-/* ------------------------------------------------------------------ 详情页 */
 
 const renderPalette = (
   label: string,
@@ -481,10 +396,7 @@ const renderPalette = (
 };
 
 /*
- * 一条缓存条目的**详情正文**：动画模式 + 主题颜色（含 AI 高亮词的本色）+ 参数表。
- *
- * 抽出来是因为管理面板也要看同一份东西 —— 而且管理面板以前只把 payload 当 JSON 摊开，
- * 主题长什么样全靠人自己读色值。渲染逻辑只留一份，转义也只在服务端做一遍。
+ * 管理面板及历史副本页共用的详情正文。
  */
 export const renderStageDetail = (entry: GalleryEntry): string => {
   const { stage } = entry;
@@ -536,16 +448,179 @@ export const renderStageDetail = (entry: GalleryEntry): string => {
   `;
 };
 
-export const renderDetailPage = (entry: GalleryEntry): string => page(
-  `${entry.songTitle || '未记歌名'} · AI 舞台缓存`,
-  `<div class="back" style="margin-bottom:16px"><a href="/stage">← 返回检索</a></div>${renderStageDetail(entry)}`,
-);
-
-export const renderMissingPage = (message: string): string => page(
-  '没有这一条',
-  `<div class="empty">${escapeHtml(message)}<br><br><a href="/stage">返回检索</a></div>`,
-);
-
 export const clampGalleryLimit = (requested: number): number => (
   Number.isFinite(requested) ? Math.max(1, Math.min(MAX_LIMIT, requested)) : DEFAULT_LIMIT
+);
+
+/* Public, read-only gallery. The HTML endpoints also work without scripts.
+ * One set of sanitized fragments is used for direct links and in-page visits. */
+const nameOf = (entry: GalleryEntry) => escapeHtml(entry.songTitle || '未记歌名');
+const urlOf = (e: GalleryEntry) => '/stage/entry/' + encodeURIComponent(e.key);
+
+const publicPage = (title: string, content: string): string => `<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${escapeHtml(title)}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<script>
+  (function(){
+    const root=document.documentElement;
+    root.classList.add('js');
+    if (window.self !== window.top) {
+      root.classList.add('embedded');
+      root.dataset.theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+    } else {
+      try { if(localStorage.getItem('folia-gallery-theme')==='light') root.dataset.theme='light'; } catch {}
+    }
+  })();
+</script>
+<style>${galleryStyles}
+${sceneryStyles}
+${typeStyles}
+${detailStyles}</style>
+</head>
+<body>
+<header class="mast">
+  <a class="brand" href="/stage" aria-label="Folia 云缓存首页">${logo}Folia</a>
+  <div class="mast-tools">
+    <a class="round" aria-label="GitHub 源代码" href="https://github.com/furry-maimai-fork/folia-sync-server" target="_blank" rel="noopener noreferrer">${icon('github')}</a>
+    <button type="button" class="round theme js-only" aria-label="切换深浅外观"><span>${icon('sun')}${icon('moon')}</span></button>
+  </div>
+</header>
+${content}
+
+<div role="status" class="notice"></div>
+<script>${typeClient}</script>
+<script>${detailClient}</script>
+<script>${galleryClient}</script>
+</body></html>`;
+
+
+function wordScene(entry: GalleryEntry, both: boolean): string {
+  const variants = (['dark','light'] as const).filter(k=>entry.stage[k]);
+  if (!variants.length) return '<div class="scene unavailable">未保存主题配色</div>';
+  const active = variants[0];
+  const sides = (both ? variants : [active]).map(kind => {
+    const theme = entry.stage[kind]!;
+    const total = theme.wordColors.length;
+    return `<div class="sample-side" data-side="${kind}" style="${stageInks(entry,kind)}">
+      ${scenery(entry,kind)}
+      <div class="legend">
+        <span class="scheme-name">${icon(kind==='dark'?'moon':'sun')}<bdi>${escapeHtml(theme.name || (kind==='dark'?'深色主题':'浅色主题'))}</bdi></span>
+        ${total ? `<span class="word-index"><span>高亮词</span><b>01</b> / ${String(total).padStart(2,'0')}</span>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="scene" data-active="${active}" style="${stageInks(entry,active)}" aria-label="高亮词配色">
+    ${sides}${stageType(entry,active)}
+    <div class="stepper js-only">
+      <button class="round prev" type="button" aria-label="上一个高亮词" data-step="-1">${icon('back')}</button>
+      <button class="round next" type="button" aria-label="下一个高亮词" data-step="1">${icon('next')}</button>
+    </div>
+  </div>`;
+}
+
+function activity(e: GalleryEntry, detail = false): string {
+  const hits = Number.isFinite(e.hits) ? `<span>${e.hits.toLocaleString('zh-CN')} 次命中</span>` : '';
+  const date = escapeHtml(e.updatedAt.slice(0, 10).replaceAll('-', '.'));
+  const updated = date ? `<time datetime="${escapeHtml(e.updatedAt)}">${date}${detail ? ' 更新' : ''}</time>` : '';
+  return hits + updated;
+}
+
+function caption(e: GalleryEntry): string {
+  const descriptions = (['light', 'dark'] as const).map(kind => {
+    const text = e.stage[kind]?.description;
+    return text ? `<p class="caption-${kind}" dir="auto">${escapeHtml(text)}</p>` : '';
+  }).join('');
+  return `<div class="preview-caption">
+    <div><a class="caption-title" data-entry="${escapeHtml(e.key)}" href="${urlOf(e)}" dir="auto">${nameOf(e)}</a>
+      ${descriptions}
+    </div>
+    <a class="more" data-entry="${escapeHtml(e.key)}" href="${urlOf(e)}">查看详情 ${icon('forward')}</a>
+  </div>`;
+}
+
+function sample(entry: GalleryEntry) {
+  return `<div class="sample" data-sample="${escapeHtml(entry.key)}">${wordScene(entry,false)}${caption(entry)}</div>`;
+}
+
+export const renderEntryTiles = (entries: readonly GalleryEntry[]): string => {
+  if (!entries.length) return `<div class="no-result">
+    <h2>未找到歌曲</h2><p><a href="/stage" data-reset>查看最近更新</a></p>
+  </div>`;
+  return `<div class="song-list">${entries.map((e,i) => {
+    const colors = (['light', 'dark'] as const).map(kind => {
+      const theme = e.stage[kind];
+      return theme ? `<i title="${escapeHtml(theme.name)}">${miniature(e,kind)}</i>` : '';
+    }).join('');
+    return `<div class="entry">
+      <a class="song" data-entry="${escapeHtml(e.key)}" data-index="${i}"
+          data-hits="${Number(e.hits) || 0}" href="${urlOf(e)}">
+        <span class="ordinal" aria-hidden="true">${String(i+1).padStart(2,'0')}</span>
+        <span class="title"><b dir="auto">${nameOf(e)}</b><small>${activity(e)}</small></span>
+        <span class="colors">${colors}</span>
+        <span class="go">${icon('enter')}</span>
+      </a>
+      <template>${sample(e)}</template>
+    </div>`;
+  }).join('')}</div>`;
+};
+
+export const renderSearchPage = (query: string, entries: readonly GalleryEntry[]) => publicPage(
+  '云缓存 - Folia',
+  `<main id="library" class="viewport">
+    <div class="shell">
+      <header class="hero">
+        <h1>云缓存</h1>
+        <form role="search" id="search-form" method="get" action="/stage" data-limit="${DEFAULT_LIMIT}">
+          ${icon('search')}
+          <input type="text" id="q" aria-label="搜索歌曲" name="q" autocomplete="off" enterkeyhint="search"
+            maxlength="${MAX_QUERY_CHARS}" placeholder="按歌名搜索" value="${escapeHtml(query)}">
+          <button type="button" aria-label="清空搜索" class="clear round js-only">${icon('close')}</button>
+          <button type="submit" class="submit round" aria-label="搜索">${icon('forward')}</button>
+        </form>
+      </header>
+      <div class="spread">
+        <section class="inspection" aria-label="当前歌曲"${entries.length ? '' : ' hidden'}>${entries.length ? sample(entries[0]) : ''}</section>
+        <section class="catalog" aria-labelledby="list-title">
+          <div class="toolbar">
+            <h2 id="list-title" aria-live="polite"><span>${query ? '搜索结果' : '最近更新'}</span><sup>${entries.length}</sup></h2>
+            <label class="order js-only">${icon('sort')}<span>最新优先</span>
+              <select aria-label="排序方式">
+                <option value="new">最新优先</option>
+                <option value="hits">命中次数</option>
+                <option value="az">按歌名</option>
+              </select>
+            </label>
+          </div>
+          <div id="results">${!query && !entries.length ? '<div class="no-result"><h2>暂无缓存</h2></div>' : renderEntryTiles(entries)}</div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <main id="reader" class="viewport" hidden></main>`,
+);
+
+export const renderDetailPage = (entry: GalleryEntry) => publicPage(
+  (entry.songTitle || '未记歌名') + ' - Folia 云缓存',
+  `<main class="viewport" id="reader">
+    <article class="shell detail" data-key="${escapeHtml(entry.key)}">
+      <div class="detail-nav">
+        <a class="return" href="/stage">${icon('back')}返回检索</a>
+        <button type="button" class="share js-only" data-copylink>${icon('link')}复制链接</button>
+      </div>
+      <div class="spread">
+        <div class="inspection">${wordScene(entry,true)}
+          <div class="detail-meta">${activity(entry,true)}</div>
+        </div>
+        <div class="notes">${detailNotes(entry)}</div>
+      </div>
+    </article>
+  </main>`,
+);
+
+export const renderMissingPage = (message: string) => publicPage('未找到缓存 - Folia',
+  `<main class="viewport"><div class="no-result"><h1>未找到缓存</h1><p>${escapeHtml(message)}</p><a href="/stage">返回检索</a></div></main>`,
 );
